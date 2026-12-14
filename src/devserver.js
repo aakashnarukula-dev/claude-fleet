@@ -13,7 +13,7 @@
 // A React/Next repo picks the plugin up via its dev config; absence must NOT break
 // launching a plain HTML/CSS/JS dev server (we never hard-require the plugin).
 
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const net = require('net');
 const os = require('os');
 const path = require('path');
@@ -247,6 +247,7 @@ function startDevServer(opts = {}) {
     if (servers.get(key) === rec) servers.delete(key);
     rejectReady(err instanceof Error ? err : new Error(String(err)));
   };
+  rec.cancel = () => fail(new Error('Dev server start cancelled.'));
 
   // Confirm the BANNER port (the child's REAL port, possibly auto-incremented off a busy
   // pre-allocated one) actually accepts, THEN resolve ready — never resolve against a port
@@ -265,6 +266,7 @@ function startDevServer(opts = {}) {
     let port;
     try { port = await freePort(); }
     catch (e) { fail(new Error('startDevServer: freePort failed: ' + ((e && e.message) || e))); return; }
+    if (rec.settled) return;
     rec.port = port; rec.url = `http://localhost:${port}`;
 
     // Best-effort React oid injection: a Vite repo gets a generated --config overlay that
@@ -332,13 +334,16 @@ function startDevServer(opts = {}) {
 }
 
 // stopDevServer(key) — kill the process tree for a key. Idempotent. Kills the child's
-// process GROUP (child was spawned detached → its own group leader), escalating
-// SIGTERM → SIGKILL, then sweeps any lingering listener via `lsof -ti:PORT`.
+// process GROUP (child was spawned detached), escalating SIGTERM → SIGKILL.
 function stopDevServer(key) {
   const rec = servers.get(key);
   if (!rec) return { ok: true, stopped: false };
+  if (!rec.settled) {
+    rec.cancel();
+    return { ok: true, stopped: true };
+  }
   servers.delete(key);                 // remove first so statusOf immediately reads not-running
-  const { proc, port } = rec;
+  const { proc } = rec;
   rec.exited = true;
 
   const killGroup = (sig) => {
@@ -349,11 +354,7 @@ function stopDevServer(key) {
   };
 
   killGroup('SIGTERM');
-  // escalate to SIGKILL shortly after, then lsof-sweep the port as a backstop.
-  const t = setTimeout(() => {
-    killGroup('SIGKILL');
-    lsofKillPort(port);
-  }, 2000);
+  const t = setTimeout(() => killGroup('SIGKILL'), 2000);
   if (t && t.unref) t.unref();
 
   return { ok: true, stopped: true };
@@ -361,35 +362,25 @@ function stopDevServer(key) {
 
 // stopDevServerSync(key) — SYNCHRONOUS force teardown for app quit. Unlike stopDevServer
 // (which defers SIGKILL in an unref'd timer), this SIGKILLs the whole process GROUP
-// IMMEDIATELY + sweeps the port NOW, because on `will-quit` the process exits before any
+// IMMEDIATELY, because on `will-quit` the process exits before any
 // deferred timer could fire (so a plain SIGTERM would orphan the detached `npm run dev`
 // children). Idempotent; never throws.
 function stopDevServerSync(key) {
   const rec = servers.get(key);
   if (!rec) return { ok: true, stopped: false };
+  if (!rec.settled) {
+    rec.cancel();
+    return { ok: true, stopped: true };
+  }
   servers.delete(key);
   rec.settled = true; rec.exited = true; rec.pending = null;
-  const { proc, port } = rec;
+  const { proc } = rec;
   if (proc && proc.pid) {
     try { process.kill(-proc.pid, 'SIGKILL'); } catch (_) {
       try { proc.kill('SIGKILL'); } catch (_) {}
     }
   }
-  lsofKillPort(port);
   return { ok: true, stopped: true };
-}
-
-// Best-effort: kill whatever still holds the port (covers a detached grandchild that
-// outlived its parent group). Never throws.
-function lsofKillPort(port) {
-  if (!port) return;
-  try {
-    const out = execFileSync('lsof', ['-ti', ':' + port], { encoding: 'utf8', timeout: 5000 });
-    for (const pid of out.split(/\s+/).map((s) => s.trim()).filter(Boolean)) {
-      const n = Number(pid);
-      if (Number.isInteger(n) && n > 1) { try { process.kill(n, 'SIGKILL'); } catch (_) {} }
-    }
-  } catch (_) { /* lsof missing / nothing listening — fine */ }
 }
 
 // statusOf(key) -> { running, url, port, ready }

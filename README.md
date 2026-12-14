@@ -107,6 +107,9 @@ cp -R "dist/mac-arm64/Claude Fleet.app" ~/Applications/
 
 ## Configuration
 
+Closing a Live Preview cancels an in-progress launch. When a preview is already
+running, Claude Fleet stops the process group it started for that preview.
+
 | Env var | Default | Meaning |
 |---------|---------|---------|
 | `CLAUDE_FLEET_REPO` | the launcher's selection | project repo for a session |
