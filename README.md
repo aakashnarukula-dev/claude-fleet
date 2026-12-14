@@ -107,6 +107,8 @@ cp -R "dist/mac-arm64/Claude Fleet.app" ~/Applications/
 
 ## Configuration
 
+Use `npm ci` for the pinned Electron build dependencies and `node --test` to check the preview manager.
+
 Closing a Live Preview cancels an in-progress launch. When a preview is already
 running, Claude Fleet stops the process group it started for that preview.
 
